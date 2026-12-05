@@ -362,7 +362,9 @@ def main(page: ft.Page):
         "7. Грантовый бенчмарк (Сколково)": view_bench,
     }
 
-    # Показываем на экране только ОДИН активный модуль вместо всех 7 сразу
+    for v in views.values():
+        v.visible = True
+
     active_container = ft.Container(content=view_l7)
 
     def on_nav(e):
@@ -388,4 +390,7 @@ def main(page: ft.Page):
     )
 
 ft.app(main)
+
+
+
 
