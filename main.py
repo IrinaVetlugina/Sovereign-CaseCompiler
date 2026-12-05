@@ -6,7 +6,12 @@ CaseCompiler v18.0-Sovereign-Tribunal — Native Android APK (Flet / Flutter)
 """
 from __future__ import annotations
 
+import os
+import re
+import csv
+import html
 import json
+import xml.etree.ElementTree as ET
 import flet as ft
 
 from case_compiler_v18 import (
@@ -92,16 +97,181 @@ CARTRIDGE_PRESETS = {
         "Бригада приступила к высоковольтным работам на подстанции без оформления документов."
     ),
 }
-def main(page: ft.Page):
+
+SUPPORTED_EXTENSIONS = [
+    "docx", "pdf", "xlsx", "csv",
+    "xml", "rtf", "html", "htm", "json",
+    "txt", "md",
+]
+MAX_DOC_CHARS = 120_000
+
+
+def _read_text_smart(path: str) -> str:
+    with open(path, "rb") as f:
+        raw = f.read()
+    for enc in ("utf-8-sig", "utf-8", "cp1251"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def read_any_file(path: str) -> str:
+    ext = os.path.splitext(path)[1].lower()
+    result = ""
+
+    if ext == ".docx":
+        import docx
+        doc = docx.Document(path)
+        parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        for table in doc.tables:
+            for row in table.rows:
+                cells = [c.text.strip().replace("\n", " ") for c in row.cells if c.text.strip()]
+                if cells:
+                    parts.append(" | ".join(cells))
+        result = "\n".join(parts)
+
+    elif ext == ".pdf":
+        extracted = None
+        for mod_name in ("pypdf", "PyPDF2"):
+            try:
+                mod = __import__(mod_name)
+                reader = mod.PdfReader(path)
+                extracted = "\n".join((p.extract_text() or "").strip() for p in reader.pages if p.extract_text())
+                break
+            except ImportError:
+                continue
+        if extracted is None:
+            raise RuntimeError("Модуль pypdf не найден в сборке APK")
+        if len(extracted.strip()) < 10:
+            raise ValueError("PDF не содержит текстового слоя (это скан-картинка). Загрузите текстовый PDF, DOCX или XML.")
+        result = extracted
+
+    elif ext == ".xlsx":
+        import openpyxl
+        wb = openpyxl.load_workbook(path, data_only=True)
+        lines = []
+        for sheet in wb.worksheets:
+            for row in sheet.iter_rows(values_only=True):
+                cells = [str(c).strip() for c in row if c is not None and str(c).strip()]
+                if cells:
+                    lines.append(" | ".join(cells))
+        result = "\n".join(lines)
+
+    elif ext == ".csv":
+        text = _read_text_smart(path)
+        result = "\n".join(
+            " | ".join(c.strip() for c in row if c.strip())
+            for row in csv.reader(text.splitlines())
+            if any(row)
+        )
+
+    elif ext == ".xml":
+        text = _read_text_smart(path)
+        try:
+            root = ET.fromstring(text)
+            lines = []
+            for elem in root.iter():
+                val = (elem.text or "").strip()
+                if val:
+                    tag = elem.tag.split("}")[-1]
+                    lines.append(f"{tag}: {val}")
+            result = "\n".join(lines) if lines else text
+        except ET.ParseError:
+            result = text
+
+    elif ext in (".html", ".htm"):
+        text = _read_text_smart(path)
+        text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", text, flags=re.I | re.S)
+        text = re.sub(r"<[^>]+>", " ", text)
+        result = re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+    elif ext == ".rtf":
+        text = _read_text_smart(path)
+        text = re.sub(r"\\'[0-9a-fA-F]{2}", " ", text)
+        text = re.sub(r"\\[a-zA-Z]+-?\d* ?", " ", text)
+        text = text.replace("{", " ").replace("}", " ")
+        result = re.sub(r"\s+", " ", text).strip()
+
+    elif ext == ".json":
+        text = _read_text_smart(path)
+        try:
+            result = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
+        except json.JSONDecodeError:
+            result = text
+
+    else:
+        result = _read_text_smart(path)
+
+    if not result.strip():
+        raise ValueError("Файл пуст или не содержит читаемого текста.")
+
+    if len(result) > MAX_DOC_CHARS:
+        result = result[:MAX_DOC_CHARS] + "\n\n[ВНИМАНИЕ: Документ обрезан до 120 000 символов для защиты памяти устройства]"
+
+ def main(page: ft.Page):
     page.title = "CaseCompiler v18.0"
     page.theme_mode = ft.ThemeMode.SYSTEM
     page.scroll = ft.ScrollMode.ADAPTIVE
-    page.padding = 12
+    page.padding = 14
+
+    page.theme = ft.Theme(
+        color_scheme=ft.ColorScheme(
+            background="#FAF9F5",
+            surface="#F3F1EC",
+            on_background="#1F1E1D",
+            on_surface="#1F1E1D",
+            primary="#4A5568",
+            on_primary="#FFFFFF",
+            outline="#D6D3CD",
+        )
+    )
+    page.dark_theme = ft.Theme(
+        color_scheme=ft.ColorScheme(
+            background="#1E1E1E",
+            surface="#262626",
+            on_background="#E5E4E0",
+            on_surface="#E5E4E0",
+            primary="#7C8594",
+            on_primary="#1E1E1E",
+            outline="#3E3E3E",
+        )
+    )
+
+    state = {
+        "receipt": None,
+        "protocol_md": "",
+        "xml_1c": "",
+        "doc_report": "",
+        "act_report": "",
+        "save_mode": "md",
+        "pick_target": "doc",
+    }
+
+    def notify(text: str, ok: bool = True):
+        page.snack_bar = ft.SnackBar(
+            content=ft.Text(text, color="white", weight=ft.FontWeight.BOLD),
+            bgcolor="#2E6F40" if ok else "#9B2C2C",
+        )
+        page.snack_bar.open = True
+        page.update()
+
+    def primary_btn(label: str, handler, bg: str = "#374151") -> ft.Control:
+        return ft.Row([
+            ft.ElevatedButton(
+                content=ft.Text(label, color="#FAF9F5", weight=ft.FontWeight.BOLD, size=14),
+                on_click=handler,
+                bgcolor=bg,
+                height=48,
+                expand=True,
+            )
+        ])
 
     merkle_lbl = ft.Text(
         f"Меркл: {COMPILER.ledger.count} | {COMPILER.ledger.algorithm} + SM3",
         size=12,
-        color=ft.Colors.GREY,
+        color="grey",
     )
 
     def upd_merkle():
@@ -110,7 +280,54 @@ def main(page: ft.Page):
         )
         page.update()
 
-    # --- МОДУЛЬ 1: L7-АУДИТ И 1С ---
+    def on_pick_file(e: ft.FilePickerResultEvent):
+        if not e.files or not e.files[0].path:
+            return
+        try:
+            extracted = read_any_file(e.files[0].path)
+            fname = e.files[0].name
+            info = f"Файл: {fname} | {len(extracted)} симв."
+            target = state["pick_target"]
+            if target == "doc":
+                doc_in.value = extracted
+                doc_file_lbl.value = info
+            elif target == "act_c":
+                act_c.value = extracted
+                act_files_lbl.value = f"Договор: {fname} ({len(extracted)} симв.)"
+            elif target == "act_a":
+                act_a.value = extracted
+                act_files_lbl.value = f"Акт: {fname} ({len(extracted)} симв.)"
+            notify(f"Загружен: {fname}", ok=True)
+        except Exception as ex:
+            notify(f"Ошибка файла: {ex}", ok=False)
+
+    def on_save_file(e: ft.FilePickerResultEvent):
+        if not e.path:
+            return
+        try:
+            mode = state["save_mode"]
+            mapping = {
+                "md": state["protocol_md"],
+                "xml": state["xml_1c"],
+                "doc": state["doc_report"],
+                "act": state["act_report"],
+            }
+            content = mapping.get(mode, "")
+            with open(e.path, "w", encoding="utf-8") as f:
+                f.write(content)
+            notify("Отчёт успешно сохранён в файл!", ok=True)
+        except Exception as ex:
+            notify(f"Ошибка сохранения: {ex}", ok=False)
+
+    pick_dialog = ft.FilePicker(on_result=on_pick_file)
+    save_dialog = ft.FilePicker(on_result=on_save_file)
+    page.overlay.extend([pick_dialog, save_dialog])
+
+    def start_pick(target_name: str):
+        state["pick_target"] = target_name
+        pick_dialog.pick_files(allow_multiple=False, allowed_extensions=SUPPORTED_EXTENSIONS)
+   return result
+    # --- МОДУЛЬ 1: L7-АУДИТ, 5 ОПОР И 1С ---
     l7_in = ft.TextField(
         label="Текст договора, акта или запроса ИИ",
         value=list(PRESETS.values())[0],
@@ -127,17 +344,19 @@ def main(page: ft.Page):
     chk_ora = ft.Checkbox(label="1С/ЭДО", value=True)
     chk_44 = ft.Checkbox(label="44-ФЗ", value=True)
     chk_rep = ft.Checkbox(label="Авторемонт", value=True)
+    banner_txt = ft.Text("Готово к проверке", weight=ft.FontWeight.BOLD, size=15, color="#1F1E1D")
     l7_banner = ft.Container(
-        content=ft.Text("Готово к проверке", weight=ft.FontWeight.BOLD, size=15),
-        padding=10,
+        content=banner_txt,
+        padding=12,
         border_radius=8,
-        bgcolor=ft.Colors.GREEN_100,
+        bgcolor="#DCECE0",
     )
     l7_out = ft.TextField(label="Результат L7 и ордер 1С", multiline=True, min_lines=8, read_only=True)
 
     def run_l7(e):
         txt = (l7_in.value or "").strip()
         if not txt:
+            notify("Введите текст для проверки", ok=False)
             return
         COMPILER.require_oracle_attestation = bool(chk_ora.value)
         COMPILER.enable_44fz = bool(chk_44.value)
@@ -152,14 +371,20 @@ def main(page: ft.Page):
         else:
             rec, final_txt, patches = COMPILER.verify_segment(txt, lang="auto").to_dict(), txt, []
 
+        state["receipt"] = rec
+        state["protocol_md"] = AuditReportExporterV17.generate_legal_protocol_md(
+            rec, repaired_text=final_txt if patches else None, applied_patches=patches if patches else None
+        )
+        order = rec.get("settlement_order")
+        xml_str = AuditReportExporterV17.export_1c_payment_xml(order) if order else "<!-- Ордер 1С не выпущен -->"
+        state["xml_1c"] = xml_str
+
         ok = rec.get("allowed", False)
         tag = "АВТОРЕМОНТ" if patches else ("ЧИСТО" if ok else "БЛОК")
-        l7_banner.content.value = f"{tag}: {rec.get('verdict')} [{rec.get('purity_score')}/100]"
-        l7_banner.bgcolor = ft.Colors.GREEN_100 if ok else ft.Colors.RED_100
+        banner_txt.value = f"{tag}: {rec.get('verdict')} [{rec.get('purity_score')}/100]"
+        l7_banner.bgcolor = "#DCECE0" if ok else "#F5D7D7"
 
         s = rec.get("slots", {})
-        order = rec.get("settlement_order")
-        xml_str = AuditReportExporterV17.export_1c_payment_xml(order) if order else "Ордер 1С не выпущен"
         l7_out.value = "\n".join([
             f"1. Кто (И.п.): {s.get('nominative_agent') or '—'}",
             f"2. Сколько (Т.п.): {s.get('instrumental_ticks') or '—'}",
@@ -173,47 +398,114 @@ def main(page: ft.Page):
         ])
         upd_merkle()
 
+    def click_save_md(e):
+        if not state["protocol_md"]:
+            notify("Сначала нажмите «ЗАПУСТИТЬ L7-КОМПИЛЯЦИЮ»", ok=False)
+            return
+        page.set_clipboard(state["protocol_md"])
+        notify("Протокол .md скопирован в буфер обмена!", ok=True)
+        state["save_mode"] = "md"
+        save_dialog.save_file(file_name="protocol_v18.md")
+
+    def click_save_xml(e):
+        if not state["xml_1c"]:
+            notify("Сначала нажмите «ЗАПУСТИТЬ L7-КОМПИЛЯЦИЮ»", ok=False)
+            return
+        page.set_clipboard(state["xml_1c"])
+        notify("Ордер 1С .xml скопирован в буфер обмена!", ok=True)
+        state["save_mode"] = "xml"
+        save_dialog.save_file(file_name="order_1c_v18.xml")
+
+    def click_verify_sig(e):
+        if not state["receipt"]:
+            notify("Сначала выполните L7-компиляцию", ok=False)
+            return
+        ok = COMPILER.verify_receipt_signature(state["receipt"])
+        rcp = state["receipt"].get("receipt_id")
+        notify(f"Квитанция {rcp}: {'ПОДЛИННА (Ed25519)' if ok else 'ОШИБКА ПОДПИСИ'}", ok=ok)
+
     view_l7 = ft.Column([
         l7_pre,
         l7_in,
         ft.Row([chk_ora, chk_44, chk_rep], wrap=True),
-        ft.ElevatedButton("ЗАПУСТИТЬ L7-КОМПИЛЯЦИЮ", on_click=run_l7, width=400, height=46),
+        primary_btn("ЗАПУСТИТЬ L7-КОМПИЛЯЦИЮ", run_l7),
         l7_banner,
+        ft.Row([
+            ft.ElevatedButton(
+                content=ft.Text("Протокол .md", color="#FAF9F5", weight=ft.FontWeight.BOLD),
+                on_click=click_save_md,
+                bgcolor="#4B5563",
+                height=44,
+                expand=True,
+            ),
+            ft.ElevatedButton(
+                content=ft.Text("Ордер 1С .xml", color="#FAF9F5", weight=ft.FontWeight.BOLD),
+                on_click=click_save_xml,
+                bgcolor="#4B5563",
+                height=44,
+                expand=True,
+            ),
+            ft.ElevatedButton(
+                content=ft.Text("Ed25519", color="#FAF9F5", weight=ft.FontWeight.BOLD),
+                on_click=click_verify_sig,
+                bgcolor="#2F6B5D",
+                height=44,
+            ),
+        ]),
         l7_out,
     ], visible=True)
 
-    # --- МОДУЛЬ 2: ПОЛНЫЙ ДОКУМЕНТ ---
+    # --- МОДУЛЬ 2: ПРОВЕРКА ФАЙЛА / ДОКУМЕНТА ---
+    doc_file_lbl = ft.Text("Файл не выбран (введён пример договора)", size=12, color="grey")
     doc_in = ft.TextField(
-        label="Текст договора или акта",
+        label="Текст договора или загруженного файла",
         value="ДОГОВОР № 77 от «02» декабря 2026 г.\n1. Подрядчик обязуется поставить оборудование Cisco за 2 500 000 руб. в разумный срок.\n2. Услуги считаются оказанными автоматически без подписания акта.",
         multiline=True,
-        min_lines=4,
+        min_lines=5,
     )
     doc_out = ft.TextField(label="Отчёт поабзацного аудита", multiline=True, min_lines=8, read_only=True)
 
     def run_doc(e):
         raw = (doc_in.value or "").strip()
         if not raw:
+            notify("Загрузите файл или введите текст", ok=False)
             return
         rep = COMPILER.audit_full_document(raw)
         lines = [
-            f"СТАТУС: {'ЧИСТ' if rep['document_allowed'] else 'НАРУШЕНИЯ'} | {rep['total_latency_ms']} мс",
-            f"Пунктов: {rep['clauses_audited']} | Нарушений: {rep['total_violations']}",
+            f"# Протокол аудита документа (CaseCompiler v18.0)",
+            f"СТАТУС: {'ЧИСТ' if rep['document_allowed'] else 'ОБНАРУЖЕНЫ НАРУШЕНИЯ'} | {rep['total_latency_ms']} мс",
+            f"Пунктов проверено: {rep['clauses_audited']} | Нарушений: {rep['total_violations']}",
             "-" * 32,
         ]
         for idx, cr in enumerate(rep["clause_receipts"], 1):
             lines.append(f"[{idx}] {cr['verdict']}")
             for v in cr.get("violations", []):
                 lines.append(f" -> {v['cell_code']}: {v['message']}")
-        doc_out.value = "\n".join(lines)
+        report_text = "\n".join(lines)
+        doc_out.value = report_text
+        state["doc_report"] = report_text
         upd_merkle()
 
+    def save_doc_report(e):
+        if not state["doc_report"]:
+            notify("Сначала нажмите «ПРОВЕРИТЬ ВЕСЬ ДОКУМЕНТ»", ok=False)
+            return
+        page.set_clipboard(state["doc_report"])
+        notify("Отчёт по документу скопирован в буфер обмена!", ok=True)
+        state["save_mode"] = "doc"
+        save_dialog.save_file(file_name="audit_document_v18.md")
+
     view_doc = ft.Column([
+        primary_btn("ЗАГРУЗИТЬ ФАЙЛ (DOCX, PDF, XLSX, XML, RTF, TXT)", lambda _: start_pick("doc"), bg="#2F6B5D"),
+        doc_file_lbl,
         doc_in,
-        ft.ElevatedButton("ПРОВЕРИТЬ ВЕСЬ ДОКУМЕНТ", on_click=run_doc, width=400, height=46),
+        primary_btn("ПРОВЕРИТЬ ВЕСЬ ДОКУМЕНТ", run_doc),
+        primary_btn("СОХРАНИТЬ / СКОПИРОВАТЬ ОТЧЁТ (.md)", save_doc_report, bg="#4B5563"),
         doc_out,
-    ], visible=False)
+    ], visible=True)
+
     # --- МОДУЛЬ 3: СВЕРКА ДОГОВОР -> АКТ (E++) ---
+    act_files_lbl = ft.Text("Можно загрузить Договор и Акт из файлов или ввести вручную", size=12, color="grey")
     act_c = ft.TextField(
         label="Родительский Договор",
         value="ПАО «Сбербанк» (ИНН 7707083893) поручает ООО «Вектор» (ИНН 7702070139) работы по Договору № 77 от 2026-12-01 на сумму 1 500 000 руб. в срок до 2026-12-20.",
@@ -233,164 +525,52 @@ def main(page: ft.Page):
         rep = ContractToActReconcilerV17.reconcile_contract_and_act(
             COMPILER, (act_c.value or "").strip(), (act_a.value or "").strip()
         )
-        lines = [f"ВЕРДИКТ: {rep.verdict}", "-" * 32] + [
+        lines = [
+            f"# Протокол сверки Договор -> Акт (CaseCompiler v18.0)",
+            f"ВЕРДИКТ: {rep.verdict}",
+            "-" * 32,
+        ] + [
             f"[{'OK' if c['passed'] else 'FAIL'}] {c['check']}: {c['detail']}" for c in rep.checks
         ]
-        act_out.value = "\n".join(lines)
+        report_text = "\n".join(lines)
+        act_out.value = report_text
+        state["act_report"] = report_text
         upd_merkle()
+
+    def save_act_report(e):
+        if not state["act_report"]:
+            notify("Сначала нажмите «СВЕРИТЬ ДОГОВОР И АКТ»", ok=False)
+            return
+        page.set_clipboard(state["act_report"])
+        notify("Акт сверки скопирован в буфер обмена!", ok=True)
+        state["save_mode"] = "act"
+        save_dialog.save_file(file_name="reconciliation_v18.md")
 
     view_act = ft.Column([
-        act_c, act_a,
-        ft.ElevatedButton("СВЕРИТЬ ДОГОВОР И АКТ", on_click=run_act, width=400, height=46),
+        ft.Row([
+            ft.ElevatedButton(
+                content=ft.Text("Загрузить Договор", color="#FAF9F5", weight=ft.FontWeight.BOLD),
+                on_click=lambda _: start_pick("act_c"),
+                bgcolor="#2F6B5D",
+                height=44,
+                expand=True,
+            ),
+            ft.ElevatedButton(
+                content=ft.Text("Загрузить Акт", color="#FAF9F5", weight=ft.FontWeight.BOLD),
+                on_click=lambda _: start_pick("act_a"),
+                bgcolor="#2F6B5D",
+                height=44,
+                expand=True,
+            ),
+        ]),
+        act_files_lbl,
+        act_c,
+        act_a,
+        primary_btn("СВЕРИТЬ ДОГОВОР И АКТ", run_act),
+        primary_btn("СОХРАНИТЬ / СКОПИРОВАТЬ АКТ СВЕРКИ (.md)", save_act_report, bg="#4B5563"),
         act_out,
-    ], visible=False)
-
-    # --- МОДУЛЬ 4: БРИКС PvP-КЛИРИНГ (SM3) ---
-    pvp_a = ft.TextField(
-        label="Нога A (КНР — USCC + CNY)",
-        value="华为技术有限公司（统一社会信用代码 91110000710935461J）根据第77号合同（2026年12月02日）向ПАО «Сбербанк» (ИНН 7707083893) 支付 1,500,000 人民币。",
-        multiline=True,
-        min_lines=3,
-    )
-    pvp_b = ft.TextField(
-        label="Нога B (РФ — ИНН + RUB)",
-        value="ПАО «Сбербанк» (ИНН 7707083893) оплатило ООО «Вектор» (ИНН 7702070139) 18 500 000 руб. по Договору № 77 от 02.12.2026.",
-        multiline=True,
-        min_lines=3,
-    )
-    pvp_out = ft.TextField(label="Квитанция атомарного свопа", multiline=True, min_lines=7, read_only=True)
-
-    def run_pvp(e):
-        COMPILER.require_oracle_attestation = True
-        deal = COMPILER.pvp_clearing.create_atomic_swap(
-            "CN:USCC:91110000710935461J", (pvp_a.value or "").strip(),
-            "RU:INN:7707083893", (pvp_b.value or "").strip(),
-        )
-        pvp_out.value = json.dumps({
-            "swap_id": deal.swap_id,
-            "status": deal.status,
-            "sm3_gb32905": (deal.dual_crypto_anchors or {}).get("cn_sm3_gb32905"),
-            "merkle_root": deal.atomic_merkle_root,
-        }, ensure_ascii=False, indent=2)
-        upd_merkle()
-
-    view_pvp = ft.Column([
-        pvp_a, pvp_b,
-        ft.ElevatedButton("ЗАПУСТИТЬ БРИКС PvP (SM3)", on_click=run_pvp, width=400, height=46),
-        pvp_out,
-    ], visible=False)
-
-    # --- МОДУЛЬ 5: СОСТЯЗАТЕЛЬНЫЙ ТРИБУНАЛ ---
-    tr_in = ft.TextField(label="Спорный пункт договора", value=list(TRIBUNAL_PRESETS.values())[0], multiline=True, min_lines=3)
-    tr_pre = ft.Dropdown(
-        label="Сценарий арбитража",
-        options=[ft.dropdown.Option(k) for k in TRIBUNAL_PRESETS.keys()],
-        value=list(TRIBUNAL_PRESETS.keys())[0],
-        on_change=lambda e: (setattr(tr_in, "value", TRIBUNAL_PRESETS[e.control.value]), page.update()),
-    )
-    tr_out = ft.TextField(label="Вердикт Трибунала трёх контуров", multiline=True, min_lines=8, read_only=True)
-
-    def run_trib(e):
-        res = TRIBUNAL.adjudicate((tr_in.value or "").strip())
-        p, d, j = res["prosecutor"], res["defender"], res["judge"]
-        tr_out.value = "\n".join([
-            f"СУДЬЯ: {j['verdict']}",
-            f"Расхождение: {j['divergence_index_pct']}% | Ключ: {'ДА' if j['keyholder_escalation'] else 'НЕТ'}",
-            j["ruling_summary"], "-" * 30,
-            f"ПРОКУРОР: {p['detected_cells']}", *[f"- {m}" for m in p["indictment"]], "-" * 30,
-            f"ЗАЩИТНИК: легальных клауз {d['legal_clauses_count']}", *[f"+ {c['clause']}" for c in d["legal_clauses"]],
-        ])
-
-    view_trib = ft.Column([
-        tr_pre, tr_in,
-        ft.ElevatedButton("СОЗВАТЬ ТРИБУНАЛ", on_click=run_trib, width=400, height=46),
-        tr_out,
-    ], visible=False)
-
-    # --- МОДУЛЬ 6: ОТРАСЛЕВЫЕ КАРТРИДЖИ ИИ ---
-    ai_in = ft.TextField(label="Проверяемый ответ или действие ИИ", value=list(CARTRIDGE_PRESETS.values())[0], multiline=True, min_lines=3)
-    ai_pre = ft.Dropdown(
-        label="Отраслевой сценарий",
-        options=[ft.dropdown.Option(k) for k in CARTRIDGE_PRESETS.keys()],
-        value=list(CARTRIDGE_PRESETS.keys())[0],
-        on_change=lambda e: (setattr(ai_in, "value", CARTRIDGE_PRESETS[e.control.value]), page.update()),
-    )
-    c_med = ft.Checkbox(label="Картридж: Медицина", value=True)
-    c_ind = ft.Checkbox(label="Картридж: Промбезопасность", value=True)
-    ai_out = ft.TextField(label="Вердикт ИИ-Щита", multiline=True, min_lines=8, read_only=True)
-
-    def run_ai(e):
-        doms = (["healthcare"] if c_med.value else []) + (["industrial_safety"] if c_ind.value else [])
-        res = AI_FW.inspect_ai_output((ai_in.value or "").strip(), domains=doms)
-        ai_out.value = json.dumps(res, ensure_ascii=False, indent=2)
-        upd_merkle()
-
-    view_ai = ft.Column([
-        ai_pre, ai_in, ft.Row([c_med, c_ind], wrap=True),
-        ft.ElevatedButton("ПРОВЕРИТЬ ДЕЙСТВИЕ ИИ", on_click=run_ai, width=400, height=46),
-        ai_out,
-    ], visible=False)
-
-    # --- МОДУЛЬ 7: ГРАНТОВЫЙ БЕНЧМАРК ---
-    b_out = ft.TextField(label="Метрики производительности (Zero-LLM)", multiline=True, min_lines=8, read_only=True)
-
-    def run_bench(e):
-        res = COMPILER.run_grant_benchmark(iterations=1000)
-        b_out.value = "\n".join([
-            f"Версия ядра: {res['engine_version']}",
-            f"Сегментов: {res['total_segments_processed']}",
-            f"Пропущено: {res['allowed_count']} | Блок: {res['blocked_count']}",
-            f"Общее время: {res['total_time_ms']} мс",
-            f"Задержка: {res['avg_latency_ms_per_segment']} мс / сегмент",
-            f"Скорость: {res['throughput_segments_per_sec']} сегм./сек",
-            f"Токены LLM: {res['llm_tokens_consumed']} | Детерминизм: {res['determinism_rate']}",
-        ])
-
-    view_bench = ft.Column([
-        ft.ElevatedButton("ЗАПУСТИТЬ БЕНЧМАРК (1000)", on_click=run_bench, width=400, height=46),
-        b_out,
-    ], visible=False)
-
-    # --- ГЛАВНЫЙ ПЕРЕКЛЮЧАТЕЛЬ МОДУЛЕЙ ---
-    views = {
-        "1. L7-Аудит, 5 опор и 1С": view_l7,
-        "2. Проверка полного документа": view_doc,
-        "3. Сверка Договор -> Акт (E++)": view_act,
-        "4. БРИКС PvP-клиринг (SM3)": view_pvp,
-        "5. Состязательный Трибунал": view_trib,
-        "6. Отраслевые картриджи ИИ": view_ai,
-        "7. Грантовый бенчмарк (Сколково)": view_bench,
-    }
-
-    for v in views.values():
-        v.visible = True
-
-    active_container = ft.Container(content=view_l7)
-
-    def on_nav(e):
-        active_container.content = views[e.control.value]
-        page.update()
-
-    nav = ft.Dropdown(
-        label="Выберите модуль компилятора",
-        options=[ft.dropdown.Option(k) for k in views.keys()],
-        value="1. L7-Аудит, 5 опор и 1С",
-        on_change=on_nav,
-    )
-
-    page.add(
-        ft.SafeArea(
-            ft.Column([
-                ft.Text("CaseCompiler v18.0-Sovereign-Tribunal", size=18, weight=ft.FontWeight.BOLD),
-                nav,
-                active_container,
-                merkle_lbl,
-            ])
-        )
-    )
-
-ft.app(main)
-
-
-
-
+    ], visible=True)
+flet==0.25.2
+python-docx
+openpyxl
+pypdf
