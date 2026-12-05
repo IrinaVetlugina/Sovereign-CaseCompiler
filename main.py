@@ -362,9 +362,11 @@ def main(page: ft.Page):
         "7. Грантовый бенчмарк (Сколково)": view_bench,
     }
 
+    # Показываем на экране только ОДИН активный модуль вместо всех 7 сразу
+    active_container = ft.Container(content=view_l7)
+
     def on_nav(e):
-        for k, v in views.items():
-            v.visible = (k == e.control.value)
+        active_container.content = views[e.control.value]
         page.update()
 
     nav = ft.Dropdown(
@@ -375,10 +377,15 @@ def main(page: ft.Page):
     )
 
     page.add(
-        ft.Text("CaseCompiler v18.0-Sovereign-Tribunal", size=18, weight=ft.FontWeight.BOLD),
-        nav,
-        *views.values(),
-        merkle_lbl,
+        ft.SafeArea(
+            ft.Column([
+                ft.Text("CaseCompiler v18.0-Sovereign-Tribunal", size=18, weight=ft.FontWeight.BOLD),
+                nav,
+                active_container,
+                merkle_lbl,
+            ])
+        )
     )
 
-ft.app(target=main)
+ft.app(main)
+
