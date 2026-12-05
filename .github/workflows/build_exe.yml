@@ -8,6 +8,9 @@ on:
       - 'case_compiler_v18.py'
       - 'drp_ai_framework_v18.py'
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -29,8 +32,9 @@ jobs:
         run: |
           pyinstaller --noconfirm --onefile --windowed --collect-all customtkinter --name "CaseCompiler_v18" app_full_universal.py
 
-      - name: Upload CaseCompiler_v18.exe
-        uses: actions/upload-artifact@v4
+      - name: Publish Release with EXE
+        uses: softprops/action-gh-release@v2
         with:
-          name: CaseCompiler_v18_Windows
-          path: dist/CaseCompiler_v18.exe
+          tag_name: v18.0.0
+          name: CaseCompiler v18.0-Sovereign-Tribunal (Windows)
+          files: dist/CaseCompiler_v18.exe
