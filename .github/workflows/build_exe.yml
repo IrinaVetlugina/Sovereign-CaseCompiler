@@ -1,0 +1,36 @@
+name: Build CaseCompiler v18 Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app_full_universal.py'
+      - 'case_compiler_v18.py'
+      - 'drp_ai_framework_v18.py'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install customtkinter cryptography python-docx pypdf openpyxl pyinstaller
+
+      - name: Compile Windows Executable (.exe)
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --collect-all customtkinter --name "CaseCompiler_v18" app_full_universal.py
+
+      - name: Upload CaseCompiler_v18.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: CaseCompiler_v18_Windows
+          path: dist/CaseCompiler_v18.exe
