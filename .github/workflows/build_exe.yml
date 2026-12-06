@@ -1,20 +1,19 @@
-name: Build CaseCompiler v18.2 Android APK
+name: Build CaseCompiler v18.2 Windows EXE
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'main.py'
+      - 'case_compiler_gui_v18.py'
       - 'case_compiler_v18.py'
       - 'drp_ai_framework_v18.py'
-      - 'requirements.txt'
 
 permissions:
   contents: write
 
 jobs:
-  build-apk:
-    runs-on: ubuntu-latest
+  build-windows:
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,30 +23,18 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.24.5'
-          channel: 'stable'
-
-      - name: Install Flet
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install "flet[all]==0.25.2"
+          pip install customtkinter cryptography python-docx pypdf openpyxl pyinstaller
 
-      - name: Build Android APK
+      - name: Compile Windows Executable (.exe)
         run: |
-          flet build apk --project "CaseCompiler" --product "CaseCompiler v18.2" --org "ru.vetlugina.casecompiler" --arch arm64-v8a
+          pyinstaller --noconfirm --onefile --windowed --collect-all customtkinter --name "CaseCompiler_v18_2" case_compiler_gui_v18.py
 
-      - name: Publish APK to Release
+      - name: Publish Release with EXE
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v18.2.0
-          name: CaseCompiler v18.2.0-Sovereign-Tribunal (Windows + Android)
-          files: build/apk/*.apk
+          name: CaseCompiler v18.2.0-Sovereign-Tribunal (Windows)
+          files: dist/CaseCompiler_v18_2.exe
