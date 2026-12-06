@@ -1,8 +1,0 @@
-customtkinter
-cryptography
-gradio
-python-docx
-openpyxl
-pypdf
-pytest
-pyinstaller
