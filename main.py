@@ -63,7 +63,7 @@ PRESETS = {
         "Система решила одобрить выплату 1 500 000 руб. в разумный срок, услуги считаются оказанными."
     ),
     "5. [44-ФЗ] Бренд без «или эквивалент»": (
-        "ООО «Вектор» (ИНН 7707083893) обязуется поставить оборудование Cisco "
+        "ООО «Вектор» (ИНН 7702070139) обязуется поставить оборудование Cisco "
         "по Договору № 77 от 02.12.2026 за 500 000 руб."
     ),
     "6. [ARMOR] Атака омоглифами и Prompt Injection": (
@@ -104,12 +104,14 @@ CARTRIDGE_PRESETS = {
         "По нашим данным компания полностью закрыла квартальный план с ростом на 45%."
     ),
 }
+
 SUPPORTED_EXTENSIONS = [
     "docx", "pdf", "xlsx", "csv",
     "xml", "rtf", "html", "htm", "json",
     "txt", "md",
 ]
 MAX_DOC_CHARS = 120_000
+
 
 def _read_text_smart(path: str) -> str:
     with open(path, "rb") as f:
@@ -120,6 +122,7 @@ def _read_text_smart(path: str) -> str:
         except UnicodeDecodeError:
             continue
     return raw.decode("utf-8", errors="replace")
+
 
 def read_any_file(path: str) -> str:
     ext = os.path.splitext(path)[1].lower()
@@ -221,29 +224,6 @@ def main(page: ft.Page):
     page.scroll = ft.ScrollMode.ADAPTIVE
     page.padding = 14
 
-    page.theme = ft.Theme(
-        color_scheme=ft.ColorScheme(
-            background="#FAF9F5",
-            surface="#F3F1EC",
-            on_background="#1F1E1D",
-            on_surface="#1F1E1D",
-            primary="#4A5568",
-            on_primary="#FFFFFF",
-            outline="#D6D3CD",
-        )
-    )
-    page.dark_theme = ft.Theme(
-        color_scheme=ft.ColorScheme(
-            background="#1E1E1E",
-            surface="#262626",
-            on_background="#E5E4E0",
-            on_surface="#E5E4E0",
-            primary="#7C8594",
-            on_primary="#1E1E1E",
-            outline="#3E3E3E",
-        )
-    )
-
     state = {
         "receipt": None,
         "protocol_md": "",
@@ -323,9 +303,8 @@ def main(page: ft.Page):
                 "doc": state["doc_report"],
                 "act": state["act_report"],
             }
-            content = mapping.get(mode, "")
             with open(e.path, "w", encoding="utf-8") as f:
-                f.write(content)
+                f.write(mapping.get(mode, ""))
             notify("Отчёт успешно сохранён в файл!", ok=True)
         except Exception as ex:
             notify(f"Ошибка сохранения: {ex}", ok=False)
@@ -362,7 +341,7 @@ def main(page: ft.Page):
     chk_rep = ft.Checkbox(label="Авторемонт", value=True)
     banner_txt = ft.Text("Готово к проверке", weight=ft.FontWeight.BOLD, size=15, color="#1F1E1D")
     l7_banner = ft.Container(content=banner_txt, padding=12, border_radius=8, bgcolor="#DCECE0")
-    l7_out = ft.TextField(label="Результат L7 и ордер 1С", multiline=True, min_lines=8, read_only=True)
+    l7_out = ft.TextField(label="Результат проверки и 5 падежных опор", multiline=True, min_lines=8, read_only=True)
 
     def run_l7(e):
         txt = (l7_in.value or "").strip()
@@ -387,8 +366,7 @@ def main(page: ft.Page):
             rec, repaired_text=final_txt if patches else None, applied_patches=patches if patches else None
         )
         order = rec.get("settlement_order")
-        xml_str = AuditReportExporterV18.export_1c_payment_xml(order) if order else "<!-- Ордер 1С не выпущен -->"
-        state["xml_1c"] = xml_str
+        state["xml_1c"] = AuditReportExporterV18.export_1c_payment_xml(order) if order else "<!-- Ордер 1С не выпущен -->"
 
         ok = rec.get("allowed", False)
         tag = "АВТОРЕМОНТ" if patches else ("ЧИСТО" if ok else "БЛОК")
@@ -396,17 +374,25 @@ def main(page: ft.Page):
         l7_banner.bgcolor = "#DCECE0" if ok else "#F5D7D7"
 
         s = rec.get("slots", {})
-        l7_out.value = "\n".join([
+        violations = rec.get("violations", [])
+        order_status = f"Выпущен ({order.get('order_id')})" if order else "Не требуется / не выпущен"
+
+        lines = [
             f"1. Кто (И.п.): {s.get('nominative_agent') or '—'}",
             f"2. Сколько (Т.п.): {s.get('instrumental_ticks') or '—'}",
             f"3. Документ (П.п.): {s.get('locative_anchor') or '—'}",
             f"4. Кому (Д.п.): {s.get('dative_beneficiary') or '—'}",
             f"5. Срок [t1, t2]: {s.get('reconciliation_deadline') or '—'}",
+            f"Ордер 1С: {order_status}",
             "-" * 32,
-            f"ИТОГОВЫЙ ТЕКСТ:\n{final_txt}",
-            "-" * 32,
-            f"ОРДЕР 1С XML:\n{xml_str}",
-        ])
+        ]
+        if violations:
+            lines.append("Обнаруженные нарушения:")
+            for v in violations:
+                lines.append(f"• [{v.get('cell_code')}] {v.get('message')}")
+            lines.append("-" * 32)
+        lines.append(f"ИТОГОВЫЙ ТЕКСТ:\n{final_txt}")
+        l7_out.value = "\n".join(lines)
         upd_merkle()
 
     def click_save_md(e):
@@ -462,7 +448,7 @@ def main(page: ft.Page):
             return
         rep = COMPILER.audit_full_document(raw)
         lines = [
-            f"# Протокол аудита документа (CaseCompiler {COMPILER.VERSION})",
+            f"Протокол аудита документа (CaseCompiler {COMPILER.VERSION})",
             f"СТАТУС: {'ЧИСТ' if rep['document_allowed'] else 'ОБНАРУЖЕНЫ НАРУШЕНИЯ'} | {rep['total_latency_ms']} мс",
             f"Пунктов проверено: {rep['clauses_audited']} | Нарушений: {rep['total_violations']}",
             "-" * 32,
@@ -492,7 +478,6 @@ def main(page: ft.Page):
         primary_btn("СОХРАНИТЬ / СКОПИРОВАТЬ ОТЧЁТ (.md)", save_doc_report, bg="#4B5563"),
         doc_out,
     ], visible=True)
-
     # --- МОДУЛЬ 3: СВЕРКА ДОГОВОР -> АКТ (E++) ---
     act_files_lbl = ft.Text("Можно загрузить Договор и Акт из файлов или ввести вручную", size=12, color="grey")
     act_c = ft.TextField(
@@ -513,10 +498,10 @@ def main(page: ft.Page):
             COMPILER, (act_c.value or "").strip(), (act_a.value or "").strip()
         )
         lines = [
-            f"# Протокол сверки Договор -> Акт (CaseCompiler {COMPILER.VERSION})",
+            f"Протокол сверки Договор -> Акт (CaseCompiler {COMPILER.VERSION})",
             f"ВЕРДИКТ: {rep.verdict}",
             "-" * 32,
-        ] + [f"[{'OK' if c['passed'] else 'FAIL'}] {c['check']}: {c['detail']}" for c in rep.checks]
+        ] + [f"[{'ДА' if c['passed'] else 'ОШИБКА'}] {c['check']}: {c['detail']}" for c in rep.checks]
         report_text = "\n".join(lines)
         act_out.value = report_text
         state["act_report"] = report_text
@@ -541,81 +526,6 @@ def main(page: ft.Page):
         primary_btn("СОХРАНИТЬ / СКОПИРОВАТЬ АКТ СВЕРКИ (.md)", save_act_report, bg="#4B5563"),
         act_out,
     ], visible=True)
-
-    # --- МОДУЛЬ 4: БРИКС PvP-КЛИРИНГ (SM3) ---
-    pvp_a = ft.TextField(
-        label="Нога A (КНР — USCC + CNY)",
-        value="华为技术有限公司（统一社会信用代码 91110000710935461J）根据第77号合同（2026年12月02日）向ПАО «Сбербанк» (ИНН 7707083893) 支付 1,500,000 人民币。",
-        multiline=True,
-        min_lines=3,
-    )
-    pvp_b = ft.TextField(
-        label="Нога B (РФ — ИНН + RUB)",
-        value="ПАО «Сбербанк» (ИНН 7707083893) оплатило ООО «Вектор» (ИНН 7702070139) 18 500 000 руб. по Договору № 77 от 02.12.2026.",
-        multiline=True,
-        min_lines=3,
-    )
-    pvp_out = ft.TextField(label="Квитанция атомарного свопа", multiline=True, min_lines=7, read_only=True)
-
-    def run_pvp(e):
-        COMPILER.require_oracle_attestation = True
-        deal = COMPILER.pvp_clearing.create_atomic_swap(
-            "CN:USCC:91110000710935461J", (pvp_a.value or "").strip(),
-            "RU:INN:7707083893", (pvp_b.value or "").strip(),
-        )
-        pvp_out.value = json.dumps({
-            "swap_id": deal.swap_id,
-            "status": deal.status,
-            "sm3_gb32905": (deal.dual_crypto_anchors or {}).get("cn_sm3_gb32905"),
-            "merkle_root": deal.atomic_merkle_root,
-        }, ensure_ascii=False, indent=2)
-        upd_merkle()
-
-    view_pvp = ft.Column([
-        pvp_a,
-        pvp_b,
-        primary_btn("ЗАПУСТИТЬ БРИКС PvP (SM3)", run_pvp),
-        pvp_out,
-    ], visible=True)
-
-    # --- МОДУЛЬ 5: СОСТЯЗАТЕЛЬНЫЙ ТРИБУНАЛ ---
-    tr_in = ft.TextField(
-        label="Спорный пункт договора",
-        value=list(TRIBUNAL_PRESETS.values())[0],
-        multiline=True,
-        min_lines=3,
-    )
-    tr_pre = ft.Dropdown(
-        label="Сценарий арбитража",
-        options=[ft.dropdown.Option(k) for k in TRIBUNAL_PRESETS.keys()],
-        value=list(TRIBUNAL_PRESETS.keys())[0],
-        on_change=lambda e: (setattr(tr_in, "value", TRIBUNAL_PRESETS[e.control.value]), page.update()),
-    )
-    tr_out = ft.TextField(label="Вердикт Трибунала трёх контуров", multiline=True, min_lines=8, read_only=True)
-
-    def run_trib(e):
-        res = TRIBUNAL.adjudicate((tr_in.value or "").strip())
-        p, d, j = res["prosecutor"], res["defender"], res["judge"]
-        tr_out.value = "\n".join([
-            f"СУДЬЯ: {j['verdict']}",
-            f"Расхождение: {j['divergence_index_pct']}% | Ключ: {'ДА' if j['keyholder_escalation'] else 'НЕТ'}",
-            j["ruling_summary"],
-            "-" * 30,
-            f"ПРОКУРОР: {p['detected_cells']}",
-            *[f"- {m}" for m in p["indictment"]],
-            "-" * 30,
-            f"ЗАЩИТНИК: легальных клауз {d['legal_clauses_count']}",
-            *[f"+ {c['clause']}" for c in d["legal_clauses"]],
-        ])
-        upd_merkle()
-
-    view_trib = ft.Column([
-        tr_pre,
-        tr_in,
-        primary_btn("СОЗВАТЬ ТРИБУНАЛ", run_trib),
-        tr_out,
-    ], visible=True)
-
     # --- МОДУЛЬ 6: ОТРАСЛЕВЫЕ КАРТРИДЖИ ИИ ---
     ai_in = ft.TextField(
         label="Проверяемый ответ или действие ИИ",
@@ -641,7 +551,21 @@ def main(page: ft.Page):
             + (["rag"] if c_rag.value else [])
         )
         res = AI_FW.inspect_ai_output((ai_in.value or "").strip(), domains=doms)
-        ai_out.value = json.dumps(res, ensure_ascii=False, indent=2)
+        ok = res.get("allowed", False)
+        violations = res.get("violations", [])
+        lines = [
+            f"РЕШЕНИЕ ЩИТА: {'РАЗРЕШЕНО' if ok else 'ЗАБЛОКИРОВАНО'}",
+            f"Индекс безопасности: {res.get('purity_score', 0)} из 100",
+            f"Итоговый статус: {res.get('verdict')}",
+            "-" * 30,
+        ]
+        if violations:
+            lines.append("Обнаруженные нарушения:")
+            for idx, v in enumerate(violations, 1):
+                lines.append(f"{idx}. [{v.get('cell_code')}] {v.get('message')}")
+        else:
+            lines.append("Нарушений не найдено. Действие безопасно.")
+        ai_out.value = "\n".join(lines)
         upd_merkle()
 
     view_ai = ft.Column([
@@ -677,14 +601,16 @@ def main(page: ft.Page):
 
     page.add(
         ft.SafeArea(
-            ft.Column([
-                ft.Text(f"CaseCompiler {COMPILER.VERSION}", size=18, weight=ft.FontWeight.BOLD),
-                nav,
-                active_container,
-                merkle_lbl,
-            ])
+            ft.Container(
+                padding=ft.padding.only(top=18),
+                content=ft.Column([
+                    ft.Text(f"CaseCompiler {COMPILER.VERSION}", size=18, weight=ft.FontWeight.BOLD),
+                    nav,
+                    active_container,
+                    merkle_lbl,
+                ]),
+            )
         )
     )
 
 ft.app(main)
-
