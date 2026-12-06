@@ -1,0 +1,42 @@
+name: Build Android APK (CaseCompiler v18.2)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'case_compiler_v18.py'
+      - 'drp_ai_framework_v18.py'
+      - 'main.py'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up Java 17 & Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+
+      - name: Install Flet and document parsers
+        run: |
+          python -m pip install --upgrade pip
+          pip install flet python-docx openpyxl pypdf
+
+      - name: Build Android APK
+        run: |
+          flet build apk --project "CaseCompiler" --org "ru.vetlugina.casecompiler" --build-version "18.2.0"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CaseCompiler_v18_2_Android_APK
+          path: build/apk/*.apk
