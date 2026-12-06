@@ -1,4 +1,4 @@
-name: Build CaseCompiler v18 Android APK
+name: Build CaseCompiler v18.2 Android APK
 
 on:
   workflow_dispatch:
@@ -43,11 +43,11 @@ jobs:
 
       - name: Build Android APK
         run: |
-          flet build apk --project "CaseCompiler" --product "CaseCompiler v18" --org "ru.vetlugina.casecompiler" --arch arm64-v8a
+          flet build apk --project "CaseCompiler" --product "CaseCompiler v18.2" --org "ru.vetlugina.casecompiler" --arch arm64-v8a
 
       - name: Publish APK to Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v18.0.0
-          name: CaseCompiler v18.0-Sovereign-Tribunal (Windows + Android)
+          tag_name: v18.2.0
+          name: CaseCompiler v18.2.0-Sovereign-Tribunal (Windows + Android)
           files: build/apk/*.apk
