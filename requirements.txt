@@ -1,5 +1,0 @@
-flet==0.25.2
-cryptography
-python-docx
-openpyxl
-pypdf
