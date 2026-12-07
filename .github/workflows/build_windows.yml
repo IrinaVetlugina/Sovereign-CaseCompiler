@@ -1,4 +1,4 @@
-name: Build Windows EXE (CaseCompiler v18.3 Office Edition)
+name: Build Windows EXE (Аудитор • CaseCompiler v18.3)
 
 on:
   workflow_dispatch:
@@ -6,7 +6,10 @@ on:
     branches: [ "main" ]
     paths:
       - 'case_compiler_v18.py'
+      - 'gost_crypto_v18.py'
       - 'drp_ai_framework_v18.py'
+      - 'legal_compliance_radar_v18.py'
+      - 'science_rnd_auditor_v18.py'
       - 'case_compiler_gui_v18.py'
       - 'office_exporter_v18.py'
       - 'office_templates_v18.py'
@@ -29,12 +32,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements_desktop.txt
 
-      - name: Build CaseCompiler_v18_3_Office.exe
+      - name: Build Auditor_CaseCompiler_v18_3.exe
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name "CaseCompiler_v18_3_Office" --collect-all customtkinter --hidden-import=office_exporter_v18 --hidden-import=office_templates_v18 --hidden-import=fpdf case_compiler_gui_v18.py
+          pyinstaller --noconfirm --onefile --windowed --name "Auditor_CaseCompiler_v18_3" --collect-all customtkinter --hidden-import=gost_crypto_v18 --hidden-import=legal_compliance_radar_v18 --hidden-import=science_rnd_auditor_v18 --hidden-import=office_exporter_v18 --hidden-import=office_templates_v18 --hidden-import=fpdf case_compiler_gui_v18.py
 
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CaseCompiler_v18_3_Windows
-          path: dist/CaseCompiler_v18_3_Office.exe
+          name: Auditor_CaseCompiler_v18_3_Windows
+          path: dist/Auditor_CaseCompiler_v18_3.exe
