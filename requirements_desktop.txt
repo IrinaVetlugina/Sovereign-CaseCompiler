@@ -4,5 +4,6 @@ gradio
 python-docx
 openpyxl
 pypdf
+fpdf2
 pytest
 pyinstaller
