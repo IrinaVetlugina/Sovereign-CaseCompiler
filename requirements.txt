@@ -1,0 +1,6 @@
+flet
+cryptography
+python-docx
+openpyxl
+pypdf
+fpdf2
