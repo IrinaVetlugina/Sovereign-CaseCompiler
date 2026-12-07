@@ -1,4 +1,4 @@
-name: Build Android APK (CaseCompiler v18.2)
+name: Build Android APK (CaseCompiler v18.3 Office Edition)
 
 on:
   workflow_dispatch:
@@ -7,6 +7,8 @@ on:
     paths:
       - 'case_compiler_v18.py'
       - 'drp_ai_framework_v18.py'
+      - 'office_exporter_v18.py'
+      - 'office_templates_v18.py'
       - 'main.py'
 
 jobs:
@@ -52,18 +54,18 @@ jobs:
       - name: Install Flet and document parsers
         run: |
           python -m pip install --upgrade pip
-          pip install "flet==0.25.2" python-docx openpyxl pypdf
+          pip install "flet==0.25.2" python-docx openpyxl pypdf fpdf2
 
       - name: Create mobile requirements.txt
         run: |
-          printf "flet==0.25.2\npython-docx\nopenpyxl\npypdf\n" > requirements.txt
+          printf "flet==0.25.2\npython-docx\nopenpyxl\npypdf\nfpdf2\n" > requirements.txt
 
       - name: Build Android APK
         run: |
-          flet build apk --project "CaseCompiler" --org "ru.vetlugina.casecompiler" --build-version "18.2.0"
+          flet build apk --project "CaseCompiler" --org "ru.vetlugina.casecompiler" --build-version "18.3.0"
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: CaseCompiler_v18_2_Android_APK
+          name: CaseCompiler_v18_3_Android_APK
           path: build/apk/*.apk
